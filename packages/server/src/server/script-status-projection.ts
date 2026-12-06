@@ -60,16 +60,19 @@ export async function readPaseoConfigForProjection(
     );
     return null;
   }
-  if (
-    (error instanceof SyntaxError || error instanceof ZodError) &&
-    !warnedInvalidWorkspaceConfigs.has(workspaceDirectory)
-  ) {
+  const invalidConfig = error instanceof SyntaxError || error instanceof ZodError;
+  if (invalidConfig) {
+    if (warnedInvalidWorkspaceConfigs.has(workspaceDirectory)) {
+      return null;
+    }
     warnedInvalidWorkspaceConfigs.add(workspaceDirectory);
-    logger.warn(
-      { configPath, workspaceDirectory, err: error },
-      "Failed to parse paseo.json; treating workspace as having no scripts",
-    );
   }
+  logger.warn(
+    { configPath, workspaceDirectory, err: error },
+    invalidConfig
+      ? "Failed to parse paseo.json; treating workspace as having no scripts"
+      : "Failed to read paseo.json; treating workspace as having no scripts",
+  );
   return null;
 }
 

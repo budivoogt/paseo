@@ -782,6 +782,26 @@ describe("script-status-projection", () => {
     expect(debugSpy).not.toHaveBeenCalled();
   });
 
+  it.each(["EACCES", "EIO"])("warns when reading the config fails with %s", async (code) => {
+    const logger = createTestLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const directory = "/tmp/unreadable-workspace";
+    const configPath = path.join(directory, "paseo.json");
+    const error = Object.assign(new Error("config read failed"), { code });
+
+    await expect(
+      readPaseoConfigForProjection(directory, logger, async () => ({
+        ok: false,
+        configPath,
+        error,
+      })),
+    ).resolves.toBeNull();
+    expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+      { configPath, workspaceDirectory: directory, err: error },
+      "Failed to read paseo.json; treating workspace as having no scripts",
+    );
+  });
+
   it("logs transient config read timeouts at debug instead of warning as parse failures", async () => {
     const logger = createTestLogger();
     const warnSpy = vi.spyOn(logger, "warn");
