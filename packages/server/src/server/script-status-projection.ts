@@ -1,4 +1,5 @@
 import type { Logger } from "pino";
+import { ZodError } from "zod";
 import type {
   ScriptStatusUpdateMessage,
   SessionOutboundMessage,
@@ -37,6 +38,8 @@ interface BuildWorkspaceScriptPayloadsOptions {
   resolveHealth?: (hostname: string) => ScriptHealthState | null;
 }
 
+const warnedInvalidWorkspaceConfigs = new Set<string>();
+
 export async function readPaseoConfigForProjection(
   workspaceDirectory: string,
   logger: Logger,
@@ -46,16 +49,29 @@ export async function readPaseoConfigForProjection(
   if (result.ok) {
     return result.config;
   }
-  if (result.error instanceof ProjectConfigUnavailableError) {
+  const { configPath, error } = result;
+  if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+    return null;
+  }
+  if (error instanceof ProjectConfigUnavailableError) {
     logger.debug(
-      { configPath: result.configPath, workspaceDirectory },
+      { configPath, workspaceDirectory },
       "Timed out reading paseo.json; treating workspace as having no scripts",
     );
     return null;
   }
+  const invalidConfig = error instanceof SyntaxError || error instanceof ZodError;
+  if (invalidConfig) {
+    if (warnedInvalidWorkspaceConfigs.has(workspaceDirectory)) {
+      return null;
+    }
+    warnedInvalidWorkspaceConfigs.add(workspaceDirectory);
+  }
   logger.warn(
-    { configPath: result.configPath, workspaceDirectory, err: result.error },
-    "Failed to parse paseo.json; treating workspace as having no scripts",
+    { configPath, workspaceDirectory, err: error },
+    invalidConfig
+      ? "Failed to parse paseo.json; treating workspace as having no scripts"
+      : "Failed to read paseo.json; treating workspace as having no scripts",
   );
   return null;
 }
