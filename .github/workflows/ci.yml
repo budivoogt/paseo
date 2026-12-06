@@ -510,7 +510,7 @@ jobs:
     name: cli-tests (shard 2/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
       PASEO_DICTATION_ENABLED: "0"
