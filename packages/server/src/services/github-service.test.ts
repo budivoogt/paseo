@@ -1854,6 +1854,7 @@ describe("ForgeService", () => {
     const subscriptionB = service.retainCurrentPullRequestStatusPoll?.({
       cwd: "/ws-b",
       headRef: "feat-b",
+      headSha: "oid-b",
       onStatus: (status) => statusesB.push(status),
       onError: (error) => errors.push(error),
     });
