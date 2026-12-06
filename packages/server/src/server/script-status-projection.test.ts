@@ -18,7 +18,7 @@ import {
   readPaseoConfigForEdit,
   writePaseoConfigForEdit,
 } from "../utils/paseo-config-file.js";
-import type { PaseoConfig } from "@getpaseo/protocol/paseo-config-schema";
+import { type PaseoConfig, PaseoConfigRawSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { createTestLogger } from "../test-utils/test-logger.js";
 
 function createWorkspaceRepo(options?: {
@@ -706,6 +706,80 @@ describe("script-status-projection", () => {
     } finally {
       workspace.cleanup();
     }
+  });
+
+  it("treats missing files and ENOENT read races as absent without logging", async () => {
+    const logger = createTestLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const debugSpy = vi.spyOn(logger, "debug");
+    const directory = "/tmp/missing-workspace";
+
+    await expect(
+      readPaseoConfigForProjection(directory, logger, async () => ({
+        ok: true,
+        config: null,
+      })),
+    ).resolves.toBeNull();
+    await expect(
+      readPaseoConfigForProjection(directory, logger, async (dir) => ({
+        ok: false,
+        configPath: path.join(dir, "paseo.json"),
+        error: Object.assign(new Error("config disappeared"), { code: "ENOENT" }),
+      })),
+    ).resolves.toBeNull();
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(debugSpy).not.toHaveBeenCalled();
+  });
+
+  it("warns once per workspace for invalid configs and reads a repaired config", async () => {
+    const logger = createTestLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const debugSpy = vi.spyOn(logger, "debug");
+    const directory = "/tmp/invalid-workspace";
+    const secondDirectory = "/tmp/another-invalid-workspace";
+    const jsonError = new SyntaxError("invalid JSON");
+    const { error: schemaError } = PaseoConfigRawSchema.safeParse({ scripts: "invalid" });
+    const readInvalidConfig = (error: unknown) => async (dir: string) => ({
+      ok: false as const,
+      configPath: path.join(dir, "paseo.json"),
+      error,
+    });
+
+    for (const error of [jsonError, jsonError, schemaError, schemaError]) {
+      await expect(
+        readPaseoConfigForProjection(directory, logger, readInvalidConfig(error)),
+      ).resolves.toBeNull();
+    }
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenLastCalledWith(
+      {
+        configPath: path.join(directory, "paseo.json"),
+        workspaceDirectory: directory,
+        err: jsonError,
+      },
+      "Failed to parse paseo.json; treating workspace as having no scripts",
+    );
+
+    await expect(
+      readPaseoConfigForProjection(secondDirectory, logger, readInvalidConfig(schemaError)),
+    ).resolves.toBeNull();
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenLastCalledWith(
+      {
+        configPath: path.join(secondDirectory, "paseo.json"),
+        workspaceDirectory: secondDirectory,
+        err: schemaError,
+      },
+      "Failed to parse paseo.json; treating workspace as having no scripts",
+    );
+
+    const config = { scripts: { check: { command: "npm run check" } } };
+    await expect(
+      readPaseoConfigForProjection(directory, logger, async () => ({ ok: true, config })),
+    ).resolves.toEqual(config);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(debugSpy).not.toHaveBeenCalled();
   });
 
   it("logs transient config read timeouts at debug instead of warning as parse failures", async () => {
