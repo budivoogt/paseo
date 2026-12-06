@@ -1789,7 +1789,7 @@ describe("ForgeService", () => {
     service.dispose?.();
   });
 
-  it("recovers healthy aliases from a partially failed batch response", async () => {
+  it("advances healthy aliases while a null alias retries without publishing a status or error", async () => {
     let now = 0;
     const partialBody = batchPollStatusJson({
       t0: batchPollRepositoryJson([
@@ -1815,6 +1815,22 @@ describe("ForgeService", () => {
           { __typename: "StatusContext", context: "ci", state: "SUCCESS" },
         ]),
       }),
+      batchPollStatusJson({
+        t0: batchPollRepositoryJson([
+          batchPollPrNodeJson({
+            number: 42,
+            url: "https://github.com/acme/missing/pull/42",
+            headRefName: "feat-b",
+            headRefOid: "oid-b",
+          }),
+        ]),
+      }),
+      batchPollStatusJson({
+        t0: batchPollChecksAliasJson([
+          { __typename: "StatusContext", context: "ci", state: "SUCCESS" },
+        ]),
+      }),
+      batchPollStatusJson({ t0: {} }),
     ]);
     const slugs: Record<string, string> = { "/ws-a": "acme/widgets", "/ws-b": "acme/missing" };
     const service = createGitHubService({
@@ -1826,6 +1842,7 @@ describe("ForgeService", () => {
       now: () => now,
     });
     const statuses: Array<CurrentPullRequestStatus | null> = [];
+    const statusesB: Array<CurrentPullRequestStatus | null> = [];
     const errors: unknown[] = [];
 
     const subscriptionA = service.retainCurrentPullRequestStatusPoll?.({
@@ -1837,6 +1854,7 @@ describe("ForgeService", () => {
     const subscriptionB = service.retainCurrentPullRequestStatusPoll?.({
       cwd: "/ws-b",
       headRef: "feat-b",
+      onStatus: (status) => statusesB.push(status),
       onError: (error) => errors.push(error),
     });
     await vi.advanceTimersByTimeAsync(0);
@@ -1846,10 +1864,22 @@ describe("ForgeService", () => {
     expect(statuses).toEqual([
       expect.objectContaining({ number: 41, state: "merged", checksStatus: "success" }),
     ]);
+    expect(statusesB).toEqual([]);
+    expect(errors).toEqual([]);
+    subscriptionA?.unsubscribe();
+
+    now += EXPECTED_GITHUB_SLOW_POLL_MS;
+    await vi.advanceTimersByTimeAsync(EXPECTED_GITHUB_SLOW_POLL_MS);
+    const recoveredStatus = expect.objectContaining({ number: 42, checksStatus: "success" });
+    expect(statusesB).toEqual([recoveredStatus]);
+    expect(errors).toEqual([]);
+
+    now += EXPECTED_GITHUB_SLOW_POLL_MS;
+    await vi.advanceTimersByTimeAsync(EXPECTED_GITHUB_SLOW_POLL_MS);
+    expect(statusesB).toEqual([recoveredStatus]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(GitHubCommandError);
 
-    subscriptionA?.unsubscribe();
     subscriptionB?.unsubscribe();
     service.dispose?.();
   });

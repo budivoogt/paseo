@@ -1699,6 +1699,10 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     };
     for (const [index, entry] of input.entries.entries()) {
       const aliasValue = input.aliases[batchAlias(index)];
+      if (aliasValue === null) {
+        updatePollTargetAfterError(entry.target);
+        continue;
+      }
       const repository = aliasValue ? BatchPollRepositorySchema.safeParse(aliasValue) : null;
       if (!repository?.success) {
         updatePollTargetAfterError(
@@ -1998,13 +2002,15 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     }
   }
 
-  function updatePollTargetAfterError(target: GitHubPollTarget, error: unknown): void {
+  function updatePollTargetAfterError(target: GitHubPollTarget, error?: unknown): void {
     if (target.retainCount <= 0) {
       return;
     }
     target.consecutiveErrors += 1;
-    for (const callback of target.errorCallbacks) {
-      callback(error);
+    if (error !== undefined) {
+      for (const callback of target.errorCallbacks) {
+        callback(error);
+      }
     }
     scheduleGitHubPoll(target);
   }
